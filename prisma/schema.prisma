@@ -159,6 +159,7 @@ model LearnerState {
   id               String   @id @default(cuid())
   userId           String
   persona          String
+  level            String   @default("beginner")
   placementPassed  Boolean  @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt

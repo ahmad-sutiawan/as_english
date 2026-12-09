@@ -1,10 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { BuildDrill, BuildSlot, BuildStep } from "@/types/build";
 import { SpeakButton } from "@/components/speak-button";
 import type { SlotReason } from "@/lib/build-explain";
+import {
+  DEFAULT_PERSONA_LEVEL,
+  PERSONA_LEVEL_META,
+  type PersonaLevel,
+} from "@/lib/persona-levels";
 import { speak } from "@/lib/tts";
 
 type Chip = { id: string; text: string };
@@ -37,16 +42,20 @@ function shuffle<T>(arr: T[]): T[] {
   return out;
 }
 
-function chipsFor(step: BuildStep): Chip[] {
-  const texts = [...step.tokens, ...step.distractors];
+function chipsFor(step: BuildStep, maxDistractors: number): Chip[] {
+  const distractors = step.distractors.slice(0, maxDistractors);
+  const texts = [...step.tokens, ...distractors];
   return shuffle(texts.map((text, index) => ({ id: `${index}-${text}`, text })));
 }
 
 type Props = {
   theme?: string;
+  level?: PersonaLevel;
 };
 
-export function BuildSession({ theme = "all" }: Props) {
+export function BuildSession({ theme = "all", level = DEFAULT_PERSONA_LEVEL }: Props) {
+  const levelMeta = PERSONA_LEVEL_META[level];
+  const [sessionKey, setSessionKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [items, setItems] = useState<BuildDrill[]>([]);
@@ -55,6 +64,7 @@ export function BuildSession({ theme = "all" }: Props) {
   const [bank, setBank] = useState<Chip[]>([]);
   const [placed, setPlaced] = useState<Chip[]>([]);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [showPatternHint, setShowPatternHint] = useState(false);
   const [busy, setBusy] = useState(false);
   const [wrongChecks, setWrongChecks] = useState(0);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -66,44 +76,72 @@ export function BuildSession({ theme = "all" }: Props) {
       : drill.transform
     : null;
 
-  const loadSession = useCallback(async () => {
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    async function fetchSession() {
+      try {
+        const res = await fetch("/api/build/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ theme, level }),
+          signal: controller.signal,
+        });
+        const data = await res.json();
+        if (!active) return;
+        if (!res.ok) {
+          setError(data.error ?? "Gagal memuat sesi.");
+          setItems([]);
+          setLoading(false);
+          return;
+        }
+        const nextItems = data.items as BuildDrill[];
+        setItems(nextItems);
+        setIndex(0);
+        setPhase("assemble");
+        setWrongChecks(0);
+        setSummary(null);
+        setFeedback(null);
+        setShowPatternHint(false);
+        setPlaced([]);
+        setBank(
+          nextItems[0]
+            ? chipsFor(nextItems[0].assemble, levelMeta.maxDistractors)
+            : [],
+        );
+        setError(null);
+      } catch (err) {
+        if (!active || (err instanceof DOMException && err.name === "AbortError")) {
+          return;
+        }
+        setError("Koneksi gagal.");
+      } finally {
+        if (active) {
+          setBusy(false);
+          setLoading(false);
+        }
+      }
+    }
+
+    void fetchSession();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [theme, level, levelMeta.maxDistractors, sessionKey]);
+
+  function restartSession() {
     setLoading(true);
     setBusy(false);
     setError(null);
     setSummary(null);
     setFeedback(null);
-    setIndex(0);
-    setPhase("assemble");
-    setWrongChecks(0);
+    setShowPatternHint(false);
     setPlaced([]);
     setBank([]);
-    try {
-      const res = await fetch("/api/build/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ theme }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Gagal memuat sesi.");
-        setItems([]);
-        return;
-      }
-      const nextItems = data.items as BuildDrill[];
-      setItems(nextItems);
-      if (nextItems[0]) {
-        setBank(chipsFor(nextItems[0].assemble));
-      }
-    } catch {
-      setError("Koneksi gagal.");
-    } finally {
-      setLoading(false);
-    }
-  }, [theme]);
-
-  useEffect(() => {
-    void loadSession();
-  }, [loadSession]);
+    setSessionKey((key) => key + 1);
+  }
 
   const progressLabel = useMemo(() => {
     if (!items.length) return "";
@@ -124,6 +162,13 @@ export function BuildSession({ theme = "all" }: Props) {
     setBank((prev) => [...prev, chip]);
   }
 
+  function resetPlaced() {
+    if (busy || feedback?.correct || placed.length === 0) return;
+    setFeedback(null);
+    setBank((prev) => [...prev, ...placed]);
+    setPlaced([]);
+  }
+
   async function finish(drillsDone: number, misses: number) {
     try {
       const res = await fetch("/api/build/complete", {
@@ -133,6 +178,7 @@ export function BuildSession({ theme = "all" }: Props) {
           drillsDone,
           wrongChecks: misses,
           perfect: misses === 0,
+          level,
         }),
       });
       const data = await res.json();
@@ -163,8 +209,9 @@ export function BuildSession({ theme = "all" }: Props) {
     if (fromPhase === "assemble") {
       setPhase("transform");
       setFeedback(null);
+      setShowPatternHint(false);
       setPlaced([]);
-      setBank(chipsFor(drill.transform));
+      setBank(chipsFor(drill.transform, levelMeta.maxDistractors));
       return;
     }
     const isLast = index >= items.length - 1;
@@ -177,8 +224,9 @@ export function BuildSession({ theme = "all" }: Props) {
     setIndex(index + 1);
     setPhase("assemble");
     setFeedback(null);
+    setShowPatternHint(false);
     setPlaced([]);
-    setBank(chipsFor(next.assemble));
+    setBank(chipsFor(next.assemble, levelMeta.maxDistractors));
   }
 
   async function onCheck() {
@@ -230,16 +278,28 @@ export function BuildSession({ theme = "all" }: Props) {
 
   if (error && items.length === 0) {
     return (
-      <p className="text-sm text-[var(--danger)]" role="alert">
-        {error}
-      </p>
+      <div className="space-y-3">
+        <p className="text-sm text-[var(--danger)]" role="alert">
+          {error}
+        </p>
+        <button
+          type="button"
+          onClick={restartSession}
+          className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--ink)] hover:border-[var(--accent)]"
+        >
+          Coba lagi
+        </button>
+      </div>
     );
   }
 
   if (summary) {
     return (
       <section className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-5 py-6">
-        <h2 className="font-display text-2xl text-[var(--ink)]">Sesi selesai</h2>
+        <p className="text-xs uppercase tracking-wide text-[var(--accent)]">
+          Level {levelMeta.label}
+        </p>
+        <h2 className="mt-1 font-display text-2xl text-[var(--ink)]">Sesi selesai</h2>
         <p className="mt-2 text-sm text-[var(--muted)]">
           {summary.drillsDone} kalimat disusun.
           {summary.wrongChecks === 0
@@ -259,7 +319,7 @@ export function BuildSession({ theme = "all" }: Props) {
         <div className="mt-6 flex flex-wrap gap-3">
           <button
             type="button"
-            onClick={() => void loadSession()}
+            onClick={restartSession}
             className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[#06221e] hover:bg-[var(--accent-hover)]"
           >
             Latihan lagi
@@ -292,7 +352,27 @@ export function BuildSession({ theme = "all" }: Props) {
 
       <p className="mt-6 text-sm text-[var(--muted)]">Arti</p>
       <p className="mt-1 text-lg text-[var(--ink)]">{drill.meaningId}</p>
-      <p className="mt-3 text-xs text-[var(--accent)]">{drill.pattern}</p>
+      {levelMeta.patternHint === "always" ? (
+        <p className="mt-3 text-xs text-[var(--accent)]">{step.pattern || drill.pattern}</p>
+      ) : levelMeta.patternHint === "toggle" ? (
+        <div className="mt-3">
+          {showPatternHint ? (
+            <p className="text-xs text-[var(--accent)]">{step.pattern || drill.pattern}</p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowPatternHint(true)}
+              className="text-xs text-[var(--muted)] underline decoration-dotted underline-offset-4 hover:text-[var(--accent)]"
+            >
+              Lihat petunjuk pola
+            </button>
+          )}
+        </div>
+      ) : (
+        <p className="mt-3 text-xs text-[var(--muted)]">
+          Mode Pro · susun langsung tanpa petunjuk pola
+        </p>
+      )}
 
       {phase === "transform" && step.commandId ? (
         <p className="mt-4 rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--ink)]">
@@ -361,8 +441,8 @@ export function BuildSession({ theme = "all" }: Props) {
             {feedback.pattern}
           </p>
           <ul className="mt-3 space-y-2">
-            {feedback.reasons.map((reason) => (
-              <li key={`${reason.roleId}-${reason.text}`}>
+            {feedback.reasons.map((reason, idx) => (
+              <li key={`${reason.roleId}-${reason.text}-${idx}`}>
                 <span className="font-medium text-[var(--ink)]">
                   {reason.roleId}: {reason.text}.
                 </span>{" "}
@@ -389,14 +469,26 @@ export function BuildSession({ theme = "all" }: Props) {
             Lanjut
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={() => void onCheck()}
-            disabled={busy || placed.length === 0}
-            className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[#06221e] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-          >
-            Cek
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => void onCheck()}
+              disabled={busy || placed.length === 0}
+              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[#06221e] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            >
+              Cek
+            </button>
+            {placed.length > 0 ? (
+              <button
+                type="button"
+                onClick={resetPlaced}
+                disabled={busy}
+                className="rounded-md border border-[var(--border)] px-4 py-2 text-sm text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--ink)] disabled:opacity-50"
+              >
+                Bersihkan
+              </button>
+            ) : null}
+          </>
         )}
       </div>
     </section>

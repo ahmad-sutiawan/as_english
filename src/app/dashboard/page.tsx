@@ -8,7 +8,13 @@ import { loadDashboard as loadMasteryDashboard } from "@/lib/mastery/store";
 import { loadGovDashboard } from "@/lib/governance/store";
 import { ModuleCatalog } from "@/components/module-catalog";
 import { PersonaPicker } from "@/components/persona-picker";
-import { PERSONA_LABEL, getActivePersona } from "@/lib/persona";
+import { LevelSwitch } from "@/components/level-switch";
+import {
+  PERSONA_LABEL,
+  PERSONA_LEVEL_LABEL,
+  getActiveLevel,
+  getActivePersona,
+} from "@/lib/persona";
 import { countDue, getLearnerState } from "@/lib/memory";
 import { redirect } from "next/navigation";
 
@@ -42,7 +48,10 @@ export default async function DashboardPage() {
   if (!persona) return <PersonaPicker />;
 
   const modules = getModules(persona);
-  const learner = await getLearnerState(session.user.id, persona);
+  const [learner, activeLevel] = await Promise.all([
+    getLearnerState(session.user.id, persona),
+    getActiveLevel(session.user.id, persona),
+  ]);
   const dueItems = await countDue(session.user.id, persona);
   const [progressRows, stats, buildStats, mastery, governance] = await Promise.all([
     prisma.progress.findMany({
@@ -151,8 +160,12 @@ export default async function DashboardPage() {
         <section className="dash-rise grid items-end gap-8 lg:grid-cols-[1.4fr_0.8fr]">
           <div>
             <p className="text-xs uppercase tracking-[0.22em] text-[var(--accent)]">
-              Papan latihan · {PERSONA_LABEL[persona]}
+              Papan latihan · {PERSONA_LABEL[persona]} · {PERSONA_LEVEL_LABEL[activeLevel]}
             </p>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <span className="text-xs text-[var(--muted)]">Level:</span>
+              <LevelSwitch level={activeLevel} layout="bar" />
+            </div>
             <h1 className="mt-3 font-display text-4xl tracking-tight text-[var(--ink)] sm:text-5xl">
               {greeting(jakartaHour())}, {name}
             </h1>

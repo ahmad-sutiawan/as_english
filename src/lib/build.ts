@@ -3,7 +3,14 @@ import path from "path";
 import { prisma } from "@/lib/db";
 import { jakartaDateKey } from "@/lib/quick";
 import type { BuildDrill, BuildStep } from "@/types/build";
-import type { PersonaId } from "@/lib/persona";
+import {
+  DEFAULT_PERSONA_LEVEL,
+  PERSONA_LEVELS,
+  PERSONA_LEVEL_META,
+  normalizePersonaLevel,
+  type PersonaId,
+  type PersonaLevel,
+} from "@/lib/persona";
 
 export const BUILD_SESSION_SIZE = 8;
 export const BUILD_XP_DRILL = 10;
@@ -447,11 +454,30 @@ export function isBuildTheme(theme: string, persona: PersonaId): boolean {
   return getBuildThemes(persona).some((item) => item.id === theme);
 }
 
-export function countDrillsByTheme(persona: PersonaId): Record<string, number> {
+export function countDrillsByTheme(
+  persona: PersonaId,
+  level?: PersonaLevel,
+): Record<string, number> {
   const counts: Record<string, number> = { all: 0 };
   for (const drill of getBuildDrills(persona)) {
+    if (level && normalizePersonaLevel(drill.level) !== level) continue;
     counts.all += 1;
     counts[drill.theme] = (counts[drill.theme] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export function countDrillsByLevel(persona: PersonaId): Record<PersonaLevel, number> {
+  const counts: Record<PersonaLevel, number> = {
+    beginner: 0,
+    intermediate: 0,
+    pro: 0,
+  };
+  for (const drill of getBuildDrills(persona)) {
+    const lvl = normalizePersonaLevel(drill.level);
+    if ((PERSONA_LEVELS as readonly string[]).includes(lvl)) {
+      counts[lvl] += 1;
+    }
   }
   return counts;
 }
@@ -460,10 +486,16 @@ export function buildSession(
   persona: PersonaId,
   theme = "all",
   size = BUILD_SESSION_SIZE,
+  level?: PersonaLevel,
 ): BuildDrill[] {
   const drills = getBuildDrills(persona);
-  const pool = theme === "all" ? drills : drills.filter((drill) => drill.theme === theme);
-  return shuffle(pool).slice(0, size);
+  const byTheme =
+    theme === "all" ? drills : drills.filter((drill) => drill.theme === theme);
+  const pool = level
+    ? byTheme.filter((drill) => normalizePersonaLevel(drill.level) === level)
+    : byTheme;
+  const effectivePool = pool.length > 0 ? pool : byTheme;
+  return shuffle(effectivePool).slice(0, size);
 }
 
 export async function getOrCreateBuildStats(userId: string, persona: PersonaId) {
@@ -484,11 +516,12 @@ export type CompleteBuildResult = {
 export async function completeBuildSession(
   userId: string,
   persona: PersonaId,
-  opts: { drillsDone: number; perfect: boolean },
+  opts: { drillsDone: number; perfect: boolean; level?: PersonaLevel },
 ): Promise<CompleteBuildResult> {
+  const levelMeta = PERSONA_LEVEL_META[opts.level ?? DEFAULT_PERSONA_LEVEL];
   const xpGained =
-    opts.drillsDone * BUILD_XP_DRILL +
-    (opts.perfect ? BUILD_XP_PERFECT_BONUS : 0);
+    opts.drillsDone * levelMeta.xpPerDrill +
+    (opts.perfect ? levelMeta.xpPerfectBonus : 0);
 
   const today = jakartaDateKey();
   const stats = await getOrCreateBuildStats(userId, persona);

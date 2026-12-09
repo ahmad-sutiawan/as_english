@@ -1,4 +1,6 @@
-export type BuildLevel = "junior" | "mid";
+import type { PersonaLevel } from "@/lib/persona-levels";
+
+export type BuildLevel = PersonaLevel;
 
 export const SLOT_ROLES = [
   "Subject",

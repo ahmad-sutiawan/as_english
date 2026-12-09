@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { lobbyCard } from "@/components/lobby-frame";
 import { ThemeSearch, themeMatches } from "@/components/theme-search";
+import type { PersonaLevel } from "@/lib/persona-levels";
 
 type ThemeCard = {
   id: string;
@@ -16,10 +17,12 @@ export function BuildThemeList({
   featured,
   themes,
   locked,
+  level,
 }: {
   featured: ThemeCard;
   themes: ThemeCard[];
   locked: boolean;
+  level: PersonaLevel;
 }) {
   const [query, setQuery] = useState("");
   const all = useMemo(() => [featured, ...themes], [featured, themes]);
@@ -47,7 +50,7 @@ export function BuildThemeList({
           href={
             locked && featured.id !== "dasar"
               ? "/placement"
-              : `/build/play?theme=${featured.id}`
+              : `/build/play?theme=${featured.id}&level=${level}`
           }
           className={`${lobbyCard} mt-4 bg-[var(--accent-soft)] sm:flex-row sm:items-center sm:justify-between`}
         >
@@ -81,7 +84,7 @@ export function BuildThemeList({
                 </span>
               </div>
             ) : (
-              <Link href={`/build/play?theme=${theme.id}`} className={`${lobbyCard} h-full`}>
+              <Link href={`/build/play?theme=${theme.id}&level=${level}`} className={`${lobbyCard} h-full`}>
                 <span className="flex items-start justify-between gap-3">
                   <span className="font-display text-2xl text-[var(--ink)]">{theme.titleId}</span>
                   <span className="text-sm font-medium text-[var(--accent)]">{theme.count}</span>

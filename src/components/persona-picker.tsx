@@ -3,6 +3,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { PersonaId } from "@/lib/persona";
+import {
+  DEFAULT_PERSONA_LEVEL,
+  PERSONA_LEVELS,
+  PERSONA_LEVEL_META,
+  type PersonaLevel,
+} from "@/lib/persona-levels";
 
 const CHOICES: {
   id: PersonaId;
@@ -28,6 +34,7 @@ const CHOICES: {
 
 export function PersonaPicker() {
   const router = useRouter();
+  const [level, setLevel] = useState<PersonaLevel>(DEFAULT_PERSONA_LEVEL);
   const [pending, setPending] = useState<PersonaId | null>(null);
   const [error, setError] = useState("");
 
@@ -37,7 +44,7 @@ export function PersonaPicker() {
     const response = await fetch("/api/persona", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ persona }),
+      body: JSON.stringify({ persona, level }),
     });
     if (!response.ok) {
       setPending(null);
@@ -52,13 +59,50 @@ export function PersonaPicker() {
       <div className="mx-auto max-w-3xl px-4 py-12 sm:py-16">
         <p className="text-xs uppercase tracking-[0.22em] text-[var(--accent)]">Dunia latihan</p>
         <h1 className="mt-3 font-display text-4xl tracking-tight text-[var(--ink)] sm:text-5xl">
-          Pilih persona
+          Pilih persona &amp; level
         </h1>
         <p className="mt-4 max-w-xl text-base leading-relaxed text-[var(--muted)]">
           Kerja IT dan Rumah mengubah seluruh latihan. Parent mengubah menu Susun; Latihan
-          dan Review tetap mengikuti Rumah. Kamu bisa ganti nanti dari menu.
+          dan Review tetap mengikuti Rumah. Level Beginner, Intermediate, dan Pro menyesuaikan
+          tingkat kesulitan soal Susun dan bisa diganti kapan saja.
         </p>
-        <div className="mt-8 grid gap-3 sm:grid-cols-2">
+
+        <div className="mt-8">
+          <p className="text-xs uppercase tracking-[0.18em] text-[var(--muted)]">
+            1. Pilih level awal
+          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Level awal">
+            {PERSONA_LEVELS.map((id) => {
+              const meta = PERSONA_LEVEL_META[id];
+              const active = id === level;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={pending !== null}
+                  onClick={() => setLevel(id)}
+                  className={`rounded-2xl border p-4 text-left transition ${
+                    active
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                      : "border-[var(--border)] bg-[var(--surface)]/70 hover:border-[var(--accent)]"
+                  }`}
+                >
+                  <span className="font-display text-xl text-[var(--ink)]">{meta.label}</span>
+                  <span className="mt-1.5 block text-xs leading-relaxed text-[var(--muted)]">
+                    {meta.shortDesc}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <p className="mt-8 text-xs uppercase tracking-[0.18em] text-[var(--muted)]">
+          2. Pilih persona
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {CHOICES.map((choice) => (
             <button
               key={choice.id}
